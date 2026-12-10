@@ -2,7 +2,8 @@ name: risk-tier
 description: >-
   Holds a pull request that its paths would merge with no review when a risk-tier trigger fires, until someone
   with write access other than the author approves the current head. Loaded from shared-infra at a pinned commit
-  by an organization-required workflow, so the pull request cannot change it. Reads through the GitHub API only.
+  by an organization-required workflow, so the pull request cannot change it. Reads through the GitHub API, and
+  keeps one comment on the pull request saying who may approve and why when a person must.
 runs:
   using: composite
   steps:
@@ -23,4 +24,20 @@ runs:
           echo "risk-tier: $EVENT has no pull request; the pull request was checked before it was queued." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
-        node "$GITHUB_ACTION_PATH/../../../scripts/risk-tier.mjs" gate --repo "$REPOSITORY" --pr "$PR_NUMBER" --head "$HEAD_SHA" --summary "$GITHUB_STEP_SUMMARY"
+        comment="$RUNNER_TEMP/risk-tier-comment.md"
+        status=0
+        node "$GITHUB_ACTION_PATH/../../../scripts/risk-tier.mjs" gate --repo "$REPOSITORY" --pr "$PR_NUMBER" --head "$HEAD_SHA" --summary "$GITHUB_STEP_SUMMARY" --comment "$comment" || status=$?
+        # Keep one comment: update the earlier one, or post one only when a person must approve. The comment
+        # never changes the result; a read-only token (a fork) just leaves it out.
+        keep_comment() {
+          [[ -s "$comment" ]] || return 0
+          local id
+          id=$(gh api "repos/$REPOSITORY/issues/$PR_NUMBER/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- risk-tier "))) | .id' | tail -n 1)
+          if [[ -n "$id" ]]; then
+            gh api --method PATCH "repos/$REPOSITORY/issues/comments/$id" -F "body=@$comment" > /dev/null
+          elif head -n 1 "$comment" | grep -q 'needs-person=true'; then
+            gh api --method POST "repos/$REPOSITORY/issues/$PR_NUMBER/comments" -F "body=@$comment" > /dev/null
+          fi
+        }
+        keep_comment || echo "risk-tier: the pull request comment could not be written; the result above stands." >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"

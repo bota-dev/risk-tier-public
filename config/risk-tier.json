@@ -6,6 +6,7 @@
   "risk_labels_without_human": ["risk:low", "risk:moderate"],
   "dependabot_logins": ["dependabot[bot]"],
   "needs_human_label": "needs-human",
+  "triggers_without_human": ["package-json", "lockfile-author"],
   "baselines": {
     "bota": ["config/tenancy-sql-ratchet.json"],
     "bota-one": ["scripts/ui-rules-baseline.json"],
