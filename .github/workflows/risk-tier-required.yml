@@ -1,0 +1,24 @@
+name: risk-tier (required)
+
+# Run by the organization ruleset "Require risk-tier (public)" in the public repositories, from this
+# repository at a pinned commit, so a pull request cannot change it. Copied from shared-infra; only the action pin differs. It checks out
+# nothing: the action below carries the check and its configuration, at its own pinned commit, and reads the
+# pull request through the GitHub API. See docs/risk-tier.md. A review does not start this workflow; after
+# approving, re-run it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  risk-tier:
+    name: risk-tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: bota-dev/risk-tier-public/.github/actions/risk-tier@7157b0ea0ad8222e511282320eea7e07d7f2812b # first public export (shared-infra defa9ec)
