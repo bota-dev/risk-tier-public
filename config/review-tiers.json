@@ -100,7 +100,10 @@
         "lockfiles"
       ],
       "sensitive": [
-        "**/vendor/**/*"
+        "**/vendor/**/*",
+        "!**/*.test.*",
+        "!**/*.spec.*",
+        "!**/__tests__/**/*"
       ]
     },
     "app-sdk": {
@@ -125,7 +128,10 @@
         "Cargo.toml",
         "Package.swift",
         "deny.toml",
-        "sdk-version.toml"
+        "sdk-version.toml",
+        "!**/*.test.*",
+        "!**/*.spec.*",
+        "!**/__tests__/**/*"
       ]
     }
   }

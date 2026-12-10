@@ -9,7 +9,7 @@ import {FILE_LIST_LIMIT, TIERS, classifyPullRequest, listMergedPullRequests, loa
  * The summary prints this fixed text and sanitized paths, never pull-request prose.
  */
 export const TRIGGERS = Object.freeze({
-  'issue-risk': 'The pull request does not link an issue whose only risk label is one a person set as low or moderate.',
+  'issue-risk': 'Neither the pull request nor its linked issue carries exactly one risk label, set by a person, of low or moderate.',
   'needs-human-label': 'The pull request has the needs-human label.',
   'too-many-files': 'More files change than the limit in config/risk-tier.json.',
   'diff-unreadable': 'Part of the change could not be read completely.',
@@ -73,12 +73,23 @@ const stringList = (value, name) => {
   return value;
 };
 
+/**
+ * The triggers that ask a person to approve. A trigger in `triggers_without_human` is reported but does not:
+ * a low or moderate task covers it, and without one `issue-risk` asks for a person anyway.
+ */
+export function holdingTriggers(config, result) {
+  return result.triggers.filter(trigger => !config.triggers_without_human.includes(trigger.code));
+}
+
 export function validateConfig(config) {
   assert.equal(config.schema, 1, 'Unknown risk-tier configuration schema');
   assert.ok(Number.isInteger(config.max_files) && config.max_files > 0, 'max_files: a positive integer required');
   for (const name of ['dependabot_logins', 'lockfiles', 'lockfile_hosts']) stringList(config[name], name);
   assert.ok(typeof config.risk_label_prefix === 'string' && config.risk_label_prefix.length > 0, 'risk_label_prefix required');
   stringList(config.risk_labels_without_human, 'risk_labels_without_human');
+  for (const code of stringList(config.triggers_without_human, 'triggers_without_human')) {
+    assert.ok(TRIGGERS[code] && code !== 'issue-risk', `triggers_without_human: ${code} cannot be reported only`);
+  }
   assert.ok(typeof config.needs_human_label === 'string' && config.needs_human_label.length > 0, 'needs_human_label required');
   for (const [repo, paths] of Object.entries(config.baselines)) stringList(paths, `baselines.${repo}`);
   stringList(config.public_documentation.repos, 'public_documentation.repos');
@@ -234,11 +245,11 @@ export function evaluatePullRequest({map, config, read, repo, number, base = nul
     if (detail && !entry.details.includes(detail)) entry.details.push(detail);
     fired.set(code, entry);
   };
-  const result = {schema: 1, repo, number, base, head, mergeBase: null, author: '', fileCount: 0, tier: 'control', family: null, lanes: [], reasons: [], triggers: [], needsHuman: true, reviewer: 'control-owners'};
+  const result = {schema: 1, repo, number, base, head, mergeBase: null, author: '', fileCount: 0, tier: 'control', family: null, lanes: [], reasons: [], triggers: [], needsHuman: true, reviewer: 'control-owners', risk: null};
   const finish = files => {
     Object.assign(result, classifyPullRequest(map, repo, {author: result.author, files: files.map(({path, previousPath, status}) => ({path, previousPath, status}))}));
     result.triggers = Object.keys(TRIGGERS).filter(code => fired.has(code)).map(code => fired.get(code));
-    result.needsHuman = TIERS.indexOf(result.tier) >= TIERS.indexOf('sensitive') || result.triggers.length > 0;
+    result.needsHuman = TIERS.indexOf(result.tier) >= TIERS.indexOf('sensitive') || holdingTriggers(config, result).length > 0;
     result.reviewer = TIERS.indexOf(result.tier) >= TIERS.indexOf('sensitive') ? 'control-owners' : result.needsHuman ? 'human-reviewers' : 'none';
     return result;
   };
@@ -259,7 +270,8 @@ export function evaluatePullRequest({map, config, read, repo, number, base = nul
   if (pull.head?.sha !== result.head) fire('diff-unreadable', undefined, 'the pull request head is not the head that was asked for');
   if (files.length >= FILE_LIST_LIMIT || files.length !== pull.changed_files) fire('diff-unreadable', undefined, 'the file list is cut short or does not match the pull request');
   if (!config.dependabot_logins.includes(result.author)) {
-    const risk = linkedIssueRisk(read, organization, repo, String(pull.body ?? ''), config);
+    const risk = taskRisk(read, organization, repo, pull, config);
+    if (risk.label) result.risk = {label: risk.label, from: risk.from};
     if (risk.problem) fire('issue-risk', undefined, risk.problem);
   }
   if ((pull.labels ?? []).some(label => String(label?.name ?? '').toLowerCase() === config.needs_human_label.toLowerCase())) fire('needs-human-label');
@@ -445,6 +457,23 @@ export function linkedIssueRisk(read, organization, repo, body, config) {
 }
 
 /**
+ * The task's risk level. A `risk:` label on the pull request decides first, so a fix with no issue, or one
+ * change of a multi-repository task whose issue lives elsewhere, can carry it; without one, the linked issue
+ * decides as before. Returns `{label, from}` or `{problem}`.
+ */
+export function taskRisk(read, organization, repo, pull, config) {
+  const prefix = config.risk_label_prefix.toLowerCase();
+  const risks = (pull?.labels ?? []).map(label => String(label?.name ?? '').toLowerCase()).filter(name => name.startsWith(prefix));
+  if (risks.length === 0) {
+    const linked = linkedIssueRisk(read, organization, repo, String(pull?.body ?? ''), config);
+    return linked.problem ? linked : {problem: null, label: linked.label, from: linked.issue, issue: linked.issue};
+  }
+  if (risks.length > 1) return {problem: 'the pull request has more than one risk label'};
+  if (!config.risk_labels_without_human.map(label => label.toLowerCase()).includes(risks[0])) return {problem: `the pull request is ${risks[0]}`};
+  return {problem: null, label: risks[0], from: `${repo}#${pull.number}`};
+}
+
+/**
  * The blocking form of the check. It holds a pull request below Sensitive that a trigger moves up, which
  * includes a linked issue a person did not mark low or moderate; the required-reviewer rule holds
  * Sensitive and Control paths. A held pull request passes once `findApproval` finds a person's approval of
@@ -452,7 +481,7 @@ export function linkedIssueRisk(read, organization, repo, body, config) {
  */
 export function gatePullRequest({map, config, read, repo, number, head}) {
   const result = evaluatePullRequest({map, config, read, repo, number, head});
-  const held = TIERS.indexOf(result.tier) < TIERS.indexOf('sensitive') && result.triggers.length > 0;
+  const held = TIERS.indexOf(result.tier) < TIERS.indexOf('sensitive') && holdingTriggers(config, result).length > 0;
   const approvedBy = held ? findApproval(read, map.organization, repo, number, {author: result.author, head: result.head}) : null;
   return {result, held, approvedBy, pass: !held || approvedBy !== null};
 }
@@ -461,12 +490,32 @@ export function gatePullRequest({map, config, read, repo, number, head}) {
 const safe = text => String(text).replace(/[^\w .,/@+():'-]/g, '?').slice(0, 200);
 const code = text => `\`${safe(text)}\``;
 
+/**
+ * First line of the pull request comment the action keeps. The action finds its earlier comment by the
+ * `risk-tier` part and posts a new one only when a person must approve (`needs-person=true`).
+ */
+export const COMMENT_MARKER = '<!-- risk-tier needs-person=NEEDS -->';
+
+/** One plain sentence on who may approve, and why the shared approver cannot when it cannot. */
+export function approverLine(result) {
+  if (TIERS.indexOf(result.tier) >= TIERS.indexOf('sensitive')) {
+    return `Who may approve: a control owner. The files are ${result.tier}, which always needs a control owner, whatever the risk label says; \`bota-agent\` cannot approve it.`;
+  }
+  if (result.needsHuman) {
+    const codes = result.triggers.map(trigger => trigger.code).join(', ');
+    return `Who may approve: a person with write access other than the author, because of: ${safe(codes)}. \`bota-agent\` cannot approve it until those are gone.`;
+  }
+  return 'Who may approve: anyone, including `bota-agent` (scripts/agent-approve.mjs), since the risk level is low or moderate and no trigger asks for a person.';
+}
+
 export function renderMarkdown(result, gate = null) {
   const who = result.reviewer === 'none' ? 'No human approval would be needed.' : `A \`${result.reviewer}\` member would need to approve the current head.`;
   const count = result.triggers.length;
   const lines = [
     gate ? '### risk-tier' : '### risk-tier (report only)', '',
     `Pull request #${result.number}: the paths give tier **${result.tier}**; ${count} trigger${count === 1 ? '' : 's'} fired. ${who}`,
+    '', result.risk ? `Risk level: ${code(result.risk.label)}, from \`${String(result.risk.from).replace(/[^\w.#-]/g, '?')}\`.` : 'Risk level: none that counts (see `issue-risk` below).',
+    '', approverLine(result),
   ];
   if (count > 0) {
     lines.push('', '| Trigger | What fired | Paths |', '|---|---|---|');
@@ -535,7 +584,7 @@ export function renderReplay({perRepo, total, triggers}) {
 
 const USAGE = 'Usage: node scripts/risk-tier.mjs check --repo NAME --pr N --base SHA --head SHA [--json] [--summary FILE]\n'
   + '       node scripts/risk-tier.mjs replay --since YYYY-MM-DD [--until YYYY-MM-DD] --repos a,b [--json]\n'
-  + '       node scripts/risk-tier.mjs gate --repo NAME --pr N --head SHA [--summary FILE]\n'
+  + '       node scripts/risk-tier.mjs gate --repo NAME --pr N --head SHA [--summary FILE] [--comment FILE]\n'
   + 'Reads through `gh api` (GET only). check and replay report and exit 0. gate exits 1 when it holds the pull request. Wrong arguments exit 2.\n';
 
 function options(args) {
@@ -544,7 +593,7 @@ function options(args) {
   for (let index = 1; index < args.length; index += 1) {
     const name = args[index];
     if (name === '--json') parsed.json = true;
-    else if (/^--(?:repo|pr|base|head|summary|since|until|repos)$/.test(name) && args[index + 1] !== undefined) parsed[name.slice(2)] = args[index += 1];
+    else if (/^--(?:repo|pr|base|head|summary|comment|since|until|repos)$/.test(name) && args[index + 1] !== undefined) parsed[name.slice(2)] = args[index += 1];
     else return null;
   }
   return parsed;
@@ -559,6 +608,7 @@ export function main(args, {stdout = process.stdout, stderr = process.stderr, re
       const gate = gatePullRequest({map, config, read, repo: name, number: Number(parsed.pr), head: parsed.head});
       const markdown = renderMarkdown(gate.result, gate);
       if (parsed.summary) append(parsed.summary, markdown);
+      if (parsed.comment) append(parsed.comment, `${COMMENT_MARKER.replace('NEEDS', String(gate.result.needsHuman))}\n${markdown}`);
       stdout.write(markdown);
       return gate.pass ? 0 : 1;
     }
