@@ -84,6 +84,7 @@ export function holdingTriggers(config, result) {
 export function validateConfig(config) {
   assert.equal(config.schema, 1, 'Unknown risk-tier configuration schema');
   assert.ok(Number.isInteger(config.max_files) && config.max_files > 0, 'max_files: a positive integer required');
+  assert.ok(Number.isInteger(config.max_unpatched_bytes) && config.max_unpatched_bytes > 0, 'max_unpatched_bytes: a positive integer required');
   for (const name of ['dependabot_logins', 'lockfiles', 'lockfile_hosts']) stringList(config[name], name);
   assert.ok(typeof config.risk_label_prefix === 'string' && config.risk_label_prefix.length > 0, 'risk_label_prefix required');
   stringList(config.risk_labels_without_human, 'risk_labels_without_human');
@@ -103,7 +104,7 @@ export function loadConfig(location = new URL('../config/risk-tier.json', import
   return validateConfig(JSON.parse(readFileSync(location, 'utf8')));
 }
 
-const ROUTE = /^repos\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/(?:pulls(?:\/\d+(?:\/files|\/commits|\/reviews)?)?|issues\/\d+|collaborators\/[A-Za-z0-9-]+\/permission|compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}|git\/trees\/[0-9a-f]{40}|git\/blobs\/[0-9a-f]{40})(?:\?[A-Za-z0-9_=&.-]*)?$/;
+const ROUTE = /^repos\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/(?:pulls(?:\/\d+(?:\/files|\/commits|\/reviews)?)?|issues\/\d+(?:\/comments)?|collaborators\/[A-Za-z0-9-]+\/permission|compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}|git\/trees\/[0-9a-f]{40}|git\/blobs\/[0-9a-f]{40})(?:\?[A-Za-z0-9_=&.-]*)?$/;
 
 /** Read-only GitHub access through the gh CLI: GET requests on pull requests, comparisons, trees and blobs only. */
 export function createGitHubReader({run = execFileSync} = {}) {
@@ -284,18 +285,24 @@ export function evaluatePullRequest({map, config, read, repo, number, base = nul
 
   const publicRepo = config.public_documentation.repos.includes(repo) || pull.base?.repo?.private === false;
   const words = (config.compliance_words ?? []).map(wordPattern);
-  for (const file of files) {
+  /** The content rules, over a unified-diff patch. */
+  const checkPatch = (file, patch) => {
     const testNow = file.status !== 'removed' && isTestPath(map, file.path);
+    if (netCount(patch, SUPPRESSION_MARKERS) > 0) fire('suppression-added', file.path);
+    if (testNow && netCount(patch, SKIP_MARKERS) > 0) fire('test-skipped', file.path);
+    if (publicRepo && words.length > 0 && matchesOrdered(config.public_documentation.patterns, file.path) && netCount(patch, words) > 0) fire('compliance-word', file.path);
+  };
+  const unpatched = [];
+  for (const file of files) {
     if (file.status === 'removed' && isTestPath(map, file.path)) fire('test-deleted', file.path);
     if (file.previousPath && renamedAway(map, file.previousPath, file.path)) fire('test-renamed-away', file.previousPath);
     if (publicRepo && file.status !== 'removed' && matchesOrdered(config.public_documentation.patterns, file.path) && config.compliance_words === null) fire('compliance-words-undefined', file.path);
     if (typeof file.patch !== 'string' || file.patch === '') {
-      if (file.changes !== 0) fire('diff-unreadable', file.path, 'a file has no readable patch');
+      // GitHub leaves out the patch of a large or binary file; it is read from the trees below.
+      if (file.changes !== 0) unpatched.push(file);
       continue;
     }
-    if (netCount(file.patch, SUPPRESSION_MARKERS) > 0) fire('suppression-added', file.path);
-    if (testNow && netCount(file.patch, SKIP_MARKERS) > 0) fire('test-skipped', file.path);
-    if (publicRepo && words.length > 0 && matchesOrdered(config.public_documentation.patterns, file.path) && netCount(file.patch, words) > 0) fire('compliance-word', file.path);
+    checkPatch(file, file.patch);
   }
 
   let baseTree;
@@ -333,6 +340,31 @@ export function evaluatePullRequest({map, config, read, repo, number, base = nul
       if (!entry) fire('diff-unreadable', file.previousPath ?? file.path, 'the file list and the merge-base tree disagree');
       else checkEntry(entry, file.previousPath ?? file.path);
     }
+  }
+
+  // Both versions of a file without a patch, as removed and added lines: every content rule counts
+  // added minus removed matches, so unchanged lines cancel and the result equals the real diff.
+  const readText = (tree, path) => {
+    const entry = tree.get(path);
+    assert.ok(entry && Number.isInteger(entry.size) && entry.size <= config.max_unpatched_bytes, 'missing or too large');
+    const blob = read(`repos/${organization}/${repo}/git/blobs/${entry.sha}`);
+    assert.equal(blob.encoding, 'base64');
+    const bytes = Buffer.from(blob.content, 'base64');
+    assert.equal(bytes.length, entry.size);
+    assert.ok(!bytes.includes(0), 'binary');
+    return bytes.toString('utf8').split('\n');
+  };
+  for (const file of unpatched) {
+    let patch;
+    try {
+      const before = file.status === 'added' ? [] : readText(baseTree, file.previousPath ?? file.path);
+      const after = file.status === 'removed' ? [] : readText(headTree, file.path);
+      patch = [...before.map(line => `-${line}`), ...after.map(line => `+${line}`)].join('\n');
+    } catch {
+      fire('diff-unreadable', file.path, `a file has no readable patch and is binary or over ${config.max_unpatched_bytes} bytes`);
+      continue;
+    }
+    checkPatch(file, patch);
   }
 
   /** Returns {value} with the parsed JSON, {missing: true} when the path is absent, or null after firing. */
