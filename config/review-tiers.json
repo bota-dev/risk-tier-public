@@ -116,14 +116,9 @@
         "lockfiles"
       ],
       "sensitive": [
-        "core/**/*",
-        "bindings/**/*",
-        "protocol/**/*",
         "release/**/*",
         "tools/release/**/*",
         "Specs/**/*",
-        "**/crypto/**/*",
-        "**/provisioning/**/*",
         "SECURITY.md",
         "Cargo.toml",
         "Package.swift",
