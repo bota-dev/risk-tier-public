@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "status": "report only: nothing reads this file to block a merge",
+  "max_files": 300,
+  "risk_label_prefix": "risk:",
+  "risk_labels_without_human": ["risk:low", "risk:moderate"],
+  "dependabot_logins": ["dependabot[bot]"],
+  "needs_human_label": "needs-human",
+  "baselines": {
+    "bota": ["config/tenancy-sql-ratchet.json"],
+    "bota-one": ["scripts/ui-rules-baseline.json"],
+    "demo": ["scripts/ui-rules-baseline.json"],
+    "manufacturing": ["config/lint-rules-ratchet.json"],
+    "ota": ["config/lint-rules-ratchet.json"]
+  },
+  "lockfiles": ["package-lock.json", "npm-shrinkwrap.json"],
+  "lockfile_hosts": ["registry.npmjs.org", "npm.pkg.github.com"],
+  "public_documentation": {
+    "repos": ["docs", "website"],
+    "patterns": ["**/*.md", "**/*.mdx", "llms.txt", "llms-full.txt"]
+  },
+  "compliance_words": ["HIPAA", "HITECH", "BAA", "business associate agreement", "PHI", "SOC 1", "SOC 2", "ISO 27001", "ISO 27701", "ISO 42001", "HITRUST", "FedRAMP", "PCI DSS", "GDPR", "CCPA", "CPRA", "compliant", "compliance", "certified", "certification", "accredited", "attestation", "audited", "end-to-end encrypted", "zero data retention"]
+}

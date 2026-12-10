@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "status": "proposed: nothing in this file is enforced",
+  "organization": "bota-dev",
+  "teams": {
+    "human_reviewers": "human-reviewers",
+    "control_owners": "control-owners",
+    "break_glass": "break-glass"
+  },
+  "control": [
+    "**/.github/**/*",
+    "**/.claude/**/*",
+    "**/.githooks/**/*",
+    "**/.semgrep/**/*",
+    "**/.semgrepignore",
+    "**/eslint.config.*",
+    "**/.eslintrc*",
+    "**/.oxlintrc.json",
+    "**/tsconfig*.json",
+    "**/vitest*.config.*",
+    "**/jest.config.*",
+    "**/playwright.config.*",
+    "**/babel.config.js",
+    "**/metro.config.js",
+    "**/tailwind.config.js",
+    "**/vite.config.*",
+    "**/tsup.config.*",
+    "**/package.json",
+    "**/.npmrc",
+    "**/patches/**/*",
+    "**/nativewind-patches/**/*",
+    "**/amplify.yml",
+    "**/Dockerfile",
+    "**/Dockerfile.*",
+    "**/.dockerignore",
+    "**/eas.json",
+    "**/.eas/**/*",
+    "**/Makefile",
+    "**/.node-version",
+    "**/.nvmrc",
+    "**/rust-toolchain.toml",
+    "**/CODEOWNERS",
+    "**/.mcp.json",
+    "**/.gitattributes",
+    "scripts/verify-*",
+    "scripts/check-*",
+    "scripts/apply-*",
+    "scripts/qualify-*",
+    "scripts/validate-*",
+    "scripts/publish-*",
+    "scripts/release*",
+    "scripts/*production*",
+    "scripts/bootstrap-npm.mjs",
+    "scripts/review-tiers.mjs",
+    "config/production-approval*.json",
+    "config/review-tiers.json"
+  ],
+  "lanes": {
+    "documentation": {
+      "patterns": [
+        "**/*.md",
+        "**/*.mdx"
+      ]
+    },
+    "tests": {
+      "patterns": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.test.js",
+        "**/*.test.jsx",
+        "**/*.test.mjs",
+        "**/*.test.cjs",
+        "**/*.spec.ts",
+        "**/*.spec.tsx",
+        "**/__tests__/**/*",
+        "scripts/test-*.mjs"
+      ],
+      "forbid_status": [
+        "removed",
+        "renamed"
+      ]
+    },
+    "lockfiles": {
+      "patterns": [
+        "**/package-lock.json"
+      ],
+      "author": "dependabot"
+    }
+  },
+  "families": {
+    "libraries": {
+      "repos": [
+        "api-sdk",
+        "bota-cli",
+        "examples"
+      ],
+      "lanes": [
+        "documentation",
+        "tests",
+        "lockfiles"
+      ],
+      "sensitive": [
+        "**/vendor/**/*"
+      ]
+    },
+    "app-sdk": {
+      "repos": [
+        "app-sdk"
+      ],
+      "lanes": [
+        "documentation",
+        "tests",
+        "lockfiles"
+      ],
+      "sensitive": [
+        "core/**/*",
+        "bindings/**/*",
+        "protocol/**/*",
+        "release/**/*",
+        "tools/release/**/*",
+        "Specs/**/*",
+        "**/crypto/**/*",
+        "**/provisioning/**/*",
+        "SECURITY.md",
+        "Cargo.toml",
+        "Package.swift",
+        "deny.toml",
+        "sdk-version.toml"
+      ]
+    }
+  }
+}
