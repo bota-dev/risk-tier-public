@@ -21,4 +21,4 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: bota-dev/risk-tier-public/.github/actions/risk-tier@7157b0ea0ad8222e511282320eea7e07d7f2812b # first public export (shared-infra defa9ec)
+      - uses: bota-dev/risk-tier-public/.github/actions/risk-tier@57c1c139f82464fd0bc7cd6385b59f717dc073c7 # export of shared-infra 42cb635 (risk-tier-public#2)
